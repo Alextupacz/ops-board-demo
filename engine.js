@@ -16,7 +16,7 @@ self.Engine = (() => {
     kit: g => !g('parts') ? 'Empty' : g('short') ? 'Missing parts' : 'Ready', caldue: g => g('needs') !== 'Not needed' && g('last') ? later(g('last'), g('every') || 12) : null,
     tool: g => g('needs') === 'Not needed' ? 'Not needed' : !g('due') ? 'No calibration' : days(g('due')) < 0 ? 'Overdue' : days(g('due')) <= 30 ? 'Due soon' : 'OK', doc: g => g('state') !== 'Released' ? g('state') : !g('review') || days(g('review')) > 30 ? 'Current' : days(g('review')) < 0 ? 'Review overdue' : 'Review soon',
     plan: g => g('steps') && g('ready') === g('steps') ? 'Done' : g('target') && days(g('target')) < 0 ? 'Behind' : g('ready') ? 'Under way' : 'Not started', capa: g => g('status') === 'Closed' ? 'Closed' : g('due') && days(g('due')) < 0 ? 'Overdue' : 'On time', progress: g => g('steps') ? Math.floor(100 * g('ready') / g('steps') + .5) : 0,
-    change: g => g('type') === 'Assigned' ? (['Handed out', 'Installed'].includes(g('stage')) ? -n(g('qty')) : 0) : g('type') === 'Used' ? -n(g('qty')) : n(g('qty')), cost: g => ['Assigned', 'Used', 'Returned'].includes(g('type')) ? -g('change') * n(g('each')) || 0 : 0, plaincost: g => n(g('qty')) * n(g('each')), missing: g => Math.max(0, n(g('qty')) - n(g('stock')))
+    ahead: g => g('visit') && !g('done') && days(g('visit')) >= 0 ? g('visit') : null, change: g => g('type') === 'Assigned' ? (['Handed out', 'Installed'].includes(g('stage')) ? -n(g('qty')) : 0) : g('type') === 'Used' ? -n(g('qty')) : n(g('qty')), cost: g => ['Assigned', 'Used', 'Returned'].includes(g('type')) ? -g('change') * n(g('each')) || 0 : 0, plaincost: g => n(g('qty')) * n(g('each')), missing: g => Math.max(0, n(g('qty')) - n(g('stock')))
   }
   function hit(v, op, want) {
     if (op === 'empty') return nil(v); if (op === 'filled') return !nil(v); v = v === undefined ? null : v; if (op === 'is') return v === want; if (op === 'not') return v !== want; if (op === 'in') return want.includes(v); if (op === 'has') return String(v ?? '').toLowerCase().includes(String(want).toLowerCase())
@@ -31,7 +31,7 @@ self.Engine = (() => {
     const val = (t, id, key) => { const x = FIELDS[t][key]; if (!COMPUTED.includes(x.type)) return S.d[t][id].v[key] ?? null; const k = `${t}/${id}/${key}`; if (!known.has(k)) known.set(k, work(t, id, x)); return known.get(k) }
     const work = (t, id, x) => {
       if (x.type === 'calc') return FUN[x.fun](k => val(t, id, k)); if (x.type === 'lookup') { const to = FIELDS[t][x.via].table, r = val(t, id, x.via); return has(to, r) ? val(to, r, x.field) : null }
-      const c = x.table, w = x.where, all = kids(c, x.via, id).filter(i => !w || hit(val(c, i, w[0]), w[1], w[2])); if (x.how === 'count') return all.length
+      const c = x.table, w = x.where, all = kids(c, x.via, x.match ? val(t, id, x.match) : id).filter(i => !w || hit(val(c, i, w[0]), w[1], w[2])); if (x.how === 'count') return all.length
       const v = all.map(i => val(c, i, x.field)).filter(a => a !== null); if (x.how === 'sum') return Math.round(v.reduce((a, b) => a + b, 0) * 100) / 100; return v.length ? v.reduce((a, b) => (x.how === 'min' ? b < a : b > a) ? b : a) : null
     }
     const label = (t, id) => has(t, id) ? String(val(t, id, TABLES[t].title) || `${TABLES[t].one} ${id}`) : null
@@ -52,9 +52,11 @@ self.Engine = (() => {
   function check(changes, old) {
     const w = View()
     changes.forEach(([to, i, v], n) => { if (v !== null) return; for (const t in TABLES) for (const k in FIELDS[t]) if (FIELDS[t][k].type === 'ref' && FIELDS[t][k].table === to) { const u = w.kids(t, k, i).length; if (u) wrong(`${old[n][2].v[TABLES[to].title] || TABLES[to].one} can't be deleted: ${u} in ${TABLES[t].name} still belong${u === 1 ? 's' : ''} to it.`) } })
+    old.forEach(([t, , o], n) => { if (t !== 'clients' || changes[n][2] !== null) return; const u = w.kids('assets', 'customer', o.v.place).length; if (u) wrong(`${o.v.place} can't be deleted: ${u} in Assets still belong${u === 1 ? 's' : ''} to it.`) })
     const parts = new Set(changes.flatMap(([t, , v], n) => t === 'moves' ? [v?.part, old[n][2]?.v.part] : []).filter(p => has('inventory', p)))
     for (const p of parts) if (w.val('inventory', p, 'stock') < 0) wrong(`Not enough ${w.label('inventory', p)} in stock: ${-w.val('inventory', p, 'stock')} missing.`)
   }
+  const crew = text => { const out = new Map(); for (let a of String(text || '').split(/[,;\n]/)) { a = a.trim(); const name = a.replace(/^[★■*\s]+/, ''), key = name.toLowerCase(), old = out.get(key); if (name) out.set(key, [old?.[0] ?? name, !!old?.[1] || '★*'.includes(a[0])]) } return [...out.values()].sort((a, b) => b[1] - a[1]) }, marked = people => people.map(([name, head]) => `${head ? '★' : '■'} ${name}`).join(', ')      // store.py has the same
   function clean(t, given, before, autos = {}) {
     const v = { ...before }
     for (const [k, x] of Object.entries(FIELDS[t])) {
@@ -62,23 +64,31 @@ self.Engine = (() => {
       if (k in given) {
         let a = given[k]; if (typeof a === 'string') a = a.trim(); if (a === '' || a === undefined) a = null
         if (a !== null) {
+          if (x.names) a = x.names.find(([, w]) => low(w) === low(a))?.[0] ?? a
           if (x.type === 'num' || x.type === 'money') { const s = String(a).replace(/[,$]/g, ''); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) wrong(`${name}: "${given[k]}" is not a number.`); a = Number(s); if (a < 0 && !(t === 'moves' && k === 'qty')) wrong(`${name} can't be below 0.`) }
           else if (x.type === 'date') { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(a), p = s => s.padStart(2, '0'); a = m ? `${m[3]}-${p(m[1])}-${p(m[2])}` : String(a).slice(0, 10); if (!/^\d{4}-\d\d-\d\d$/.test(a) || isNaN(ms(a)) || shift(a, 0) !== a) wrong(`${name}: "${given[k]}" is not a date.`) }
           else if (x.type === 'choice') { const o = x.options.find(o => o.toLowerCase() === String(a).toLowerCase()); if (!o) wrong(`${name}: "${given[k]}" is not one of: ${x.options.join(', ')}.`); a = o }
-          else if (x.type === 'ref') { if (!Number.isInteger(a) || !has(x.table, a)) wrong(`${name}: this record is not there any more.`) } else a = String(a).slice(0, 5000)
+          else if (x.type === 'ref') { if (!Number.isInteger(a) || !has(x.table, a)) wrong(`${name}: this record is not there any more.`) } else { a = String(a).slice(0, 5000); if (x.crew) a = marked(crew(a)) || null }
         } v[k] = a
       } else if (!before && 'default' in x) v[k] = x.default === 'today' ? today() : x.default
       if (x.type === 'auto' && !v[k]) { if (!autos[t]) { autos[t] = [1000, x.prefix]; for (const i of ids(t)) { const m = /^(.*?)(\d{1,9})$/.exec(String(S.d[t][i].v[k] || '')); if (m && (x.follow || m[1] === x.prefix) && (+m[2] > autos[t][0] || +m[2] === autos[t][0] && m[1] > autos[t][1])) autos[t] = [+m[2], m[1]] } } v[k] = autos[t][1] + ++autos[t][0] }
       if (x.need && nil(v[k])) wrong(`${name} is missing.`)
     }
+    if (t === 'assets' && v.customer) { const c = ids('clients').find(i => low(S.d.clients[i].v.place) === low(v.customer)); if (c) v.customer = S.d.clients[c].v.place }
     if (t === 'moves') { if (!v.qty) wrong("How many can't be 0."); if (v.qty < 0 && v.type !== 'Count correction') wrong('How many can only be below 0 for a count correction.'); if (v.type !== 'Assigned') v.stage = null; else { if (!v.to && !v.asset) wrong('Choose a person or a machine for this part.'); v.stage ||= 'Handed out' } } return v
+  }
+  function follow(changes) {                                            // what has to change with it: see store.py
+    const here = new Set(changes.map(([t, i]) => t + '/' + i)), out = [], known = new Set([...ids('clients').filter(i => !here.has('clients/' + i)).map(i => low(S.d.clients[i].v.place)), ...changes.filter(([t, , v]) => t === 'clients' && v).map(c => low(c[2].place))])
+    for (const [t, i, v] of changes) if (t === 'clients' && v && has(t, i) && S.d[t][i].v.place !== v.place) for (const a of ids('assets')) if (!here.has('assets/' + a) && S.d.assets[a].v.customer === S.d[t][i].v.place) out.push(['assets', a, { ...S.d.assets[a].v, customer: v.place }])
+    for (const [t, , v] of [...changes, ...out]) if (t === 'assets' && v?.customer && v.status !== 'In storage' && !known.has(low(v.customer))) { known.add(low(v.customer)); out.push(['clients', newId('clients', [...changes, ...out].filter(c => c[0] === 'clients').map(c => c[1])), { place: v.customer, city: v.city ?? null }]) }
+    return [...changes, ...out]
   }
   const low = s => String(s).toLowerCase(), single = t => FIELDS[t][TABLES[t].title].unique || FIELDS[t][TABLES[t].title].type === 'auto'
   function save({ t, id, rev, v: given }) {
     const before = id ? S.d[t][id] : null, k = TABLES[t].title; if (id && !before) wrong('This record was deleted in the meantime.'); if (before && rev !== before.rev) wrong('This record was changed somewhere else in the meantime. Open it again to see the newest version.')
     const v = clean(t, given, before?.v); if (t === 'service' || t === 'capa') { if (v.status !== 'Closed') v.closed = null; else v.closed ||= today() }
     const i = id || newId(t); if (single(t) && ids(t).some(j => j !== i && low(S.d[t][j].v[k]) === low(v[k]))) wrong(`${FIELDS[t][k].label} ${v[k]} is already used.`)
-    if (before && same(v, before.v)) return { id: i, batch: null }; return { id: i, batch: apply(before ? 'Changed' : 'Added', [[t, i, v]]) }
+    if (before && same(v, before.v)) return { id: i, batch: null }; return { id: i, batch: apply(before ? 'Changed' : 'Added', follow([[t, i, v]])) }
   }
   function remove({ t, ids: which }) { const w = View(), out = []; for (const i of which) { if (!has(t, i)) wrong('This record was already deleted.'); for (const c of TABLES[t].owns || []) out.push(...w.kids(c, TABLES[c].fields.find(x => x.type === 'ref' && x.table === t).key, i).map(k => [c, k, null])); out.push([t, i, null]) } return { batch: apply('Deleted', out) } }
   function bin() {
@@ -91,12 +101,12 @@ self.Engine = (() => {
     const rows = S.log.filter(l => l.batch === batch).reverse(); if (!rows.length) wrong('There is nothing to undo.'); for (const r of rows) { const v = S.d[r.t][r.id]?.v ?? null; if (v === null || r.new === null ? v !== r.new : !same(v, r.new)) wrong("This can't be undone any more: it was changed again since.") }
     const here = new Set(rows.filter(r => r.old).map(r => r.t + '/' + r.id))
     for (const { t, id, old: v } of rows) if (v) { const k = TABLES[t].title; if (single(t) && ids(t).some(j => j !== id && low(S.d[t][j].v[k]) === low(v[k]))) wrong(`${FIELDS[t][k].label} ${v[k]} is already used.`); for (const [k, x] of Object.entries(FIELDS[t])) if (x.type === 'ref' && v[k] && !has(x.table, v[k]) && !here.has(x.table + '/' + v[k])) wrong(`The ${TABLES[x.table].one.toLowerCase()} it belongs to was deleted too. Restore that first.`) }
-    return { batch: apply(what, rows.map(r => [r.t, r.id, r.old])) }
+    return { batch: apply(what, follow(rows.map(r => [r.t, r.id, r.old]))) }
   }
   function assign(d) {
     const lines = d.lines || [], w = View(), left = {}, autos = {}, out = []; let to = d.to || null; if (!lines.length) wrong('Choose at least one part.'); if (!to && has('assets', d.asset)) to = S.d.assets[d.asset].v.engineer ?? null
     for (const l of lines) { const v = clean('moves', { type: 'Assigned', part: l.part ?? null, qty: l.qty ?? null, to, asset: d.asset ?? null, ticket: d.ticket ?? null, notes: d.notes ?? null }, null, autos), p = v.part; if (v.qty < 0) wrong("How many can't be below 0."); left[p] ??= w.val('inventory', p, 'stock'); if (left[p] >= v.qty) left[p] -= v.qty; else v.stage = 'Waiting for stock'; out.push(['moves', newId('moves', out.map(o => o[1])), v]) }
-    const waits = out.filter(o => o[2].stage !== 'Handed out').length; return { batch: apply('Assigned', out), said: `${out.length} part${out.length > 1 ? 's' : ''} assigned${to ? ' to ' + to : ''}${waits ? `, ${waits} not in stock yet` : ''}` }
+    const waits = out.filter(o => o[2].stage !== 'Handed out').length; return { batch: apply('Assigned', out), said: `${out.length} part${out.length > 1 ? 's' : ''} assigned${crew(to).length ? ' to ' + crew(to).map(p => p[0]).join(', ') : ''}${waits ? `, ${waits} not in stock yet` : ''}` }
   }
   function quickPart(d) {
     const k = TABLES.inventory.title, v = clean('inventory', Object.fromEntries(Object.entries(d).filter(([k]) => k in FIELDS.inventory))), i = newId('inventory'), out = [['inventory', i, v]]; if (ids('inventory').some(j => low(S.d.inventory[j].v[k]) === low(v[k]))) wrong(`${FIELDS.inventory[k].label} ${v[k]} is already used.`); let m = null
@@ -123,7 +133,7 @@ self.Engine = (() => {
     id = +id; if (!has(t, id)) wrong('This record is not there any more.'); const w = View(), show = (k, a) => a === null || a === undefined ? null : FIELDS[t][k].type === 'ref' ? w.label(FIELDS[t][k].table, a) || 'deleted' : a
     return { row: w.row(t, id), kids: (TABLES[t].kids || []).map(([c, via, name]) => ({ t: c, via, name, rows: w.kids(c, via, id).map(i => w.row(c, i)) })), log: S.log.filter(l => l.t === t && l.id === id).reverse().slice(0, 30).map(l => ({ at: l.at, what: l.what, changes: l.old && l.new ? Object.keys(FIELDS[t]).filter(k => (l.old[k] ?? null) !== (l.new[k] ?? null)).map(k => [FIELDS[t][k].label, show(k, l.old[k]), show(k, l.new[k])]) : [] })) }
   }
-  function suggest() { const out = { team: new Set(Object.keys(FIELDS).flatMap(t => ids(t).map(i => S.d[t][i].v.engineer).filter(Boolean))) }; for (const t in FIELDS) for (const [k, x] of Object.entries(FIELDS[t])) if (x.suggest) for (const i of ids(t)) if (S.d[t][i].v[k]) (out[x.suggest === 'people' ? 'people' : `${t}.${k}`] ||= new Set()).add(S.d[t][i].v[k]); return Object.fromEntries(Object.entries(out).map(([k, s]) => [k, [...s].sort().slice(0, 500)])) }
+  function suggest() { const out = { team: new Set(Object.keys(FIELDS).flatMap(t => ids(t).flatMap(i => crew(S.d[t][i].v.engineer).map(p => p[0])))) }; for (const t in FIELDS) for (const [k, x] of Object.entries(FIELDS[t])) if (x.suggest) for (const i of ids(t)) if (S.d[t][i].v[k]) for (const a of x.crew ? crew(S.d[t][i].v[k]).map(p => p[0]) : [S.d[t][i].v[k]]) (out[x.suggest === 'people' ? 'people' : `${t}.${k}`] ||= new Set()).add(a); for (const i of ids('clients')) (out['assets.customer'] ||= new Set()).add(S.d.clients[i].v.place); return Object.fromEntries(Object.entries(out).map(([k, s]) => [k, [...s].sort().slice(0, 500)])) }
   function find({ q }) {
     const words = low(q).split(/\s+/).filter(Boolean), out = [], w = View(); if (!words.length) return out
     for (const [t, d] of Object.entries(TABLES)) if (d.side !== false) for (const i of ids(t)) { const r = w.row(t, i), text = low(Object.values({ ...r.v, ...r.l }).filter(v => v !== null).join(' ')); if (!words.every(a => text.includes(a))) continue; const name = w.label(t, i), l = low(name); out.push([l === low(q) ? 0 : l.startsWith(words[0]) ? 1 : l.includes(words[0]) ? 2 : 3, { t, id: i, name, line: d.line.filter(k => r.v[k]).map(k => r.l[k] || r.v[k]).join(' · '), kind: r.v.kind ?? null }]) }
@@ -149,7 +159,7 @@ self.Engine = (() => {
       const key = low(g[title] || ''); let i = can && key ? mine.get(key) : null; if (can && key) { if (seen.has(key)) wrong(`${g[title]} is in the file twice.`); seen.add(key) }
       const before = i ? S.d[t][i].v : null, v = clean(t, g, before, autos); if (before && same(before, v)) { equal++; return } if (i) changed++; else { i = ++last; fresh++ } out.push([t, i, v])
     } catch (e) { bad.push([no + 2, e.message]) } })
-    return { new: fresh, changed, same: equal, bad: bad.slice(0, 20), bads: bad.length, unknown: all[0].filter((h, j) => !head[j] && h.trim()), batch: go && out.length ? apply('Imported', out) : null }
+    return { new: fresh, changed, same: equal, bad: bad.slice(0, 20), bads: bad.length, unknown: all[0].filter((h, j) => !head[j] && h.trim()), batch: go && out.length ? apply('Imported', follow(out)) : null }
   }
 
   // ---- photos: in IndexedDB, localStorage is too small for them. They belong to one filling of the demo (S.set) -------------
