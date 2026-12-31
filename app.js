@@ -11,17 +11,21 @@ function h(tag, more, ...kids) {
   for (const [k, v] of Object.entries(more || {})) if (v === undefined || v === null || v === false) continue; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'css') for (const [a, b] of Object.entries(v)) b && e.style.setProperty(a, b); else if (k in e && k !== 'list' && typeof v !== 'string') e[k] = v; else e.setAttribute(k === 'cls' ? 'class' : k, v === true ? '' : v)
   e.append(...kids.flat(9).filter(k => k !== null && k !== undefined && k !== false)); return e
 }
-const ICONS = { home: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6', report: 'M7 3h7l4 4v14H7zM10 12h5M10 16h5', scanner: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M3 21h18', box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', check: 'M5 5h14v15H5zM9 3v4M15 3v4M9 13l2 2 4-4', wrench: 'M14.5 6.5a4 4 0 0 1 5-1l-2.6 2.6 1.4 1.4 2.4-2.5a4 4 0 0 1-5.4 5L8 19.300a2 2 0 0 1-2.800-2.800L12.500 9.200a4 4 0 0 1 2-2.700', kit: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16M12 11.500v3', gauge: 'M4 17a8 8 0 1 1 16 0zM12 16l4-5', log: 'M5 4h14v16H5zM9 9h6M9 13h6M9 17h3', doc: 'M4 6h16M4 12h16M4 18h16M10 6v12', flag: 'M6 21V4M6 5h12l-3 4 3 4H6', cap: 'M2.500 9L12 5l9.500 4L12 13zM6.500 11v5c3 2.500 8 2.500 11 0v-5', steps: 'M4 19h5v-5h5V9h6V4', search: 'M10.500 4a6.500 6.500 0 1 0 0 13a6.500 6.500 0 1 0 0-13M15.500 15.500L20 20', plus: 'M12 5v14M5 12h14', menu: 'M4 7h16M4 12h16M4 17h16', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', back: 'M14 6l-6 6 6 6', up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6', view: 'M4 6h16M7 12h10M10 18h4', close: 'M6 6l12 12M18 6L6 18', calendar: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', hand: 'M4 8l6-3 6 3v6l-6 3-6-3zM4 8l6 3 6-3M10 11v6M16 17h5M19 14.500l2.500 2.500-2.500 2.500', bell: 'M6 16v-5a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4', minus: 'M5 12h14' }
+const ICONS = { home: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6', report: 'M7 3h7l4 4v14H7zM10 12h5M10 16h5', scanner: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M3 21h18', box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', check: 'M5 5h14v15H5zM9 3v4M15 3v4M9 13l2 2 4-4', wrench: 'M14.5 6.5a4 4 0 0 1 5-1l-2.6 2.6 1.4 1.4 2.4-2.5a4 4 0 0 1-5.4 5L8 19.300a2 2 0 0 1-2.800-2.800L12.500 9.200a4 4 0 0 1 2-2.700', kit: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16M12 11.500v3', gauge: 'M4 17a8 8 0 1 1 16 0zM12 16l4-5', log: 'M5 4h14v16H5zM9 9h6M9 13h6M9 17h3', doc: 'M4 6h16M4 12h16M4 18h16M10 6v12', flag: 'M6 21V4M6 5h12l-3 4 3 4H6', cap: 'M2.500 9L12 5l9.500 4L12 13zM6.500 11v5c3 2.500 8 2.500 11 0v-5', steps: 'M4 19h5v-5h5V9h6V4', search: 'M10.500 4a6.500 6.500 0 1 0 0 13a6.500 6.500 0 1 0 0-13M15.500 15.500L20 20', plus: 'M12 5v14M5 12h14', menu: 'M4 7h16M4 12h16M4 17h16', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', back: 'M14 6l-6 6 6 6', up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6', view: 'M4 6h16M7 12h10M10 18h4', close: 'M6 6l12 12M18 6L6 18', calendar: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', hand: 'M4 8l6-3 6 3v6l-6 3-6-3zM4 8l6 3 6-3M10 11v6M16 17h5M19 14.500l2.500 2.500-2.500 2.500', bell: 'M6 16v-5a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4', minus: 'M5 12h14', photo: 'M4 7h4l1.500-2.500h5L16 7h4v12H4zM12 9.500a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7' }
 function svg(name) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s }
 async function api(path, body) {
   if (self.Engine) return Engine.ask(path, body)                      // the website: no program behind it
   let r; try { r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Token': token }, body: body && JSON.stringify(body) }) } catch { throw Error('Ops Board is not running any more. Close this window and start it again.') }
   const d = await r.json(); if (!r.ok) throw Error(r.status === 403 ? 'Ops Board was started again. Close this window and open it again.' : d.error); return d
 }
+const bar = $('#toast')
+/** undo = the number of a change, or a function. It goes into an open pop-up, else it would lie behind it. */
 function toast(text, undo) {
-  const t = $('#toast'); clearTimeout(toast.t); t.replaceChildren(h('span', {}, text), undo ? h('button', { onclick: async () => { t.classList.remove('on'); try { await api('undo', { batch: undo }); toast('Undone'); gone(); } catch (e) { toast(e.message) } } }, 'Undo') : h('span', { css: { width: '6px' } })); t.classList.add('on'); toast.t = setTimeout(() => t.classList.remove('on'), undo ? 8000 : Math.max(3500, text.length * 70))
+  const t = bar, b = $('#box'); (b.open ? b : document.body).append(t); clearTimeout(toast.t); t.replaceChildren(h('span', {}, text), undo ? h('button', { onclick: async () => { t.classList.remove('on'); if (typeof undo === 'function') return run(undo)(); try { await api('undo', { batch: undo }); toast('Undone'); gone(); } catch (e) { toast(e.message) } } }, 'Undo') : h('span', { css: { width: '6px' } })); t.classList.add('on'); toast.t = setTimeout(() => t.classList.remove('on'), undo ? 8000 : Math.max(3500, text.length * 70))
   const gone = async () => { await count(); const here = where(); if (here.at === 'r') { try { await api(`record?t=${here.t}&id=${here.id}`) } catch { return go('t', here.t) } } draw() }
 }
+/** A button that deletes: the first tap only arms it, for 3 seconds. */
+function twice(label, act) { let wait; const b = h('button', { cls: 'btn bad twice', onclick: () => { clearTimeout(wait); if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Tap again'; wait = setTimeout(rest, 3000) } else { rest(); run(act)() } } }, label), rest = () => { b.classList.remove('sure'); b.textContent = label }; return b }
 const run = f => async (...a) => { try { await f(...a) } catch (e) { toast(e.message) } }
 const local = d => { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` }, today = () => local(new Date())
 const niceDate = s => new Date(s + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }), money = v => v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: v % 1 ? 2 : 0, minimumFractionDigits: v % 1 ? 2 : 0 })
@@ -84,12 +88,20 @@ addEventListener('keydown', e => {
 
 // ---- pop-ups -------------------------------------------------------------------------------------------------------
 const shut = () => $('#box').close()
-function box(title, body, buttons) { const b = $('#box'); b.replaceChildren(h('h2', {}, title), ...[body].flat(), h('div', { cls: 'row' }, ...buttons, h('button', { cls: 'btn', onclick: shut }, buttons.length ? 'Cancel' : 'Close'))); if (!b.open) b.showModal() }
+function box(title, body, buttons, cls = '') { const b = $('#box'), said = bar.parentNode === b; b.className = cls; b.replaceChildren(h('h2', {}, title), ...[body].flat(), h('div', { cls: 'row' }, ...buttons, h('button', { cls: 'btn', onclick: shut }, buttons.length ? 'Cancel' : 'Close'))); if (said) b.append(bar); if (!b.open) b.showModal() }
 function ask(title, text, yes, act) { box(title, h('p', {}, text), [h('button', { cls: 'btn main', onclick: run(async () => { shut(); await act() }) }, yes)]) }
-$('#box').addEventListener('click', e => { if (e.target === $('#box')) shut() })
+$('#box').addEventListener('click', e => { if (e.target === $('#box')) shut() }); $('#box').addEventListener('close', () => document.body.append(bar))
 function settings() {
   document.body.classList.remove('nav'); const over = (demo, title, text) => () => ask(title, text + (M.web ? '' : ' A backup is made first.'), title, async () => { await api('start-over', { demo }); for (const k in views) delete views[k]; await start(); toast(demo ? 'Demo data is back' : 'Everything is empty now') })
-  box('Settings', h('div', { cls: 'list' }, h('button', { cls: 'btn', onclick: () => { const l = document.documentElement.classList.toggle('light'); localStorage.setItem('light', l ? '1' : '') } }, 'Light or dark'), M.web ? '' : h('button', { cls: 'btn', onclick: run(async () => { const r = await api('backup', {}); shut(); toast('Backup made: ' + r.file.split(/[\\/]/).pop()) }) }, 'Make a backup'), h('button', { cls: 'btn', onclick: over(true, 'Load demo data', 'Everything in Ops Board is replaced by made-up records.') }, 'Load demo data'), h('button', { cls: 'btn bad', onclick: over(false, 'Start empty', 'All records are removed.') }, 'Start empty'), h('p', {}, `Ops Board v${M.version}. ` + (M.web ? 'What you change here stays in this browser, nobody else sees it.' : `Data: ${M.folder}`))), [])
+  box('Settings', h('div', { cls: 'list' }, h('button', { cls: 'btn', onclick: run(recycled) }, 'Recycle bin'), h('button', { cls: 'btn', onclick: () => { const l = document.documentElement.classList.toggle('light'); localStorage.setItem('light', l ? '1' : '') } }, 'Light or dark'), M.web ? '' : h('button', { cls: 'btn', onclick: run(async () => { const r = await api('backup', {}); shut(); toast('Backup made: ' + r.file.split(/[\\/]/).pop()) }) }, 'Make a backup'), h('button', { cls: 'btn', onclick: over(true, 'Load demo data', 'Everything in Ops Board is replaced by made-up records.') }, 'Load demo data'), h('button', { cls: 'btn bad', onclick: over(false, 'Start empty', 'All records are removed.') }, 'Start empty'), h('p', {}, `Ops Board v${M.version}. ` + (M.web ? 'What you change here stays in this browser, nobody else sees it.' : `Data: ${M.folder}`))), [])
+}
+
+/** What was deleted in the last 7 days, records and photos. */
+async function recycled() {
+  const [gone, pics] = await Promise.all([api('bin'), api('photo-bin')]), when = x => `Deleted ${niceDate(x.at.slice(0, 10))} · ${x.left === 1 ? 'last day' : x.left + ' days left'}`
+  const back = (what, act) => h('button', { cls: 'btn', onclick: run(async e => { const b = e.currentTarget; b.disabled = true; try { await act() } finally { b.disabled = false } await count(); if (!dirty) draw(); await recycled(); toast(what + ' restored') }) }, 'Restore'), all = [...gone.map(x => [x.at, h('div', { cls: 'item' }, svg(T(x.t).icon), h('div', {}, h('b', {}, x.name), h('small', {}, [T(x.t).one, x.line, x.more && `with ${x.more} more that belong${x.more === 1 ? 's' : ''} to it`].filter(Boolean).join(' · ')), h('small', {}, when(x))), back(x.name, () => api('restore', { batch: x.batch })))]),
+    ...pics.map(x => [x.at + ' 99', h('div', { cls: 'item' }, h('img', { src: x.small, alt: '' }), h('div', {}, h('b', {}, 'Photo of ' + x.name), h('small', {}, when(x))), back('Photo', () => api('photo-remove', { id: x.id, back: true })))])].sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0).map(a => a[1])
+  box('Recycle bin', [h('p', {}, 'What you delete stays here for 7 days.'), h('div', { cls: 'bin' }, all.length ? all : none('Empty'))], [])
 }
 
 // ---- home ----------------------------------------------------------------------------------------------------------
@@ -214,7 +226,7 @@ async function list(t) {
     body.replaceChildren(now.length ? grid(t, now, v, change) : h('div', { cls: 'empty' }, h('div', {}, rows.length ? 'Nothing fits this view' : `No ${d.name} yet`), rows.length ? (v.q || Object.keys(v.quick).length ? h('button', { cls: 'btn', onclick: () => { search.value = ''; change({ q: '', quick: {} }) } }, 'Clear search and filters') : '') : h('button', { cls: 'btn main', onclick: () => make(t) }, svg('plus'), 'Add the first one'))); del.hidden = !own
   }
   let wait; const search = h('input', { type: 'search', placeholder: 'Search this table', 'aria-label': 'Search this table', value: v.q, oninput: e => { clearTimeout(wait); wait = setTimeout(() => change({ q: e.target.value }), 100) } })
-  const del = h('button', { cls: 'btn', onclick: run(async () => { await api('report-delete', { id: M.reports.find(r => r.t === t && r.name === v.report).id }); M.reports = (await api('meta')).reports; views[t] = view(t); draw(); toast('Report removed') }) }, 'Remove report')
+  const del = twice('Remove report', async () => { await api('report-delete', { id: M.reports.find(r => r.t === t && r.name === v.report).id }); M.reports = (await api('meta')).reports; views[t] = view(t); draw(); toast('Report removed') })
   const more = () => box(d.name, h('div', { cls: 'list' }, h('button', { cls: 'btn', onclick: () => { shut(); csv(t, now, v.cols) } }, 'Save this view as CSV'), h('button', { cls: 'btn', onclick: () => bring(t) }, 'Import a CSV file')), [])
   fill(); return [h('div', { cls: 'head' }, h('h1', {}, d.name), del, h('button', { cls: 'btn', onclick: () => arrange(t, v, change) }, svg('view'), 'View'), h('button', { cls: 'btn', onclick: more }, 'CSV'), h('button', { cls: 'btn main', onclick: () => make(t) }, svg('plus'), d.one)), tabs, h('div', { cls: 'tools' }, search, picks, number), body]
 }
@@ -246,14 +258,51 @@ function bring(t) {
   box('Import ' + T(t).name, [h('p', {}, 'The first line has the column names, the same as here. Nothing changes until you press Import.'), file, out], [yes])
 }
 
+// ---- photos of a record --------------------------------------------------------------------------------------------
+/** A photo as JPEG text, not larger than this. That also takes out where it was taken. */
+function smaller(pic, most, quality) {
+  const by = Math.min(1, most / Math.max(pic.width, pic.height)), c = h('canvas', { width: Math.max(1, Math.round(pic.width * by)), height: Math.max(1, Math.round(pic.height * by)) }), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(pic, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', quality)
+}
+function photoButton(t, id, title) {
+  const n = h('span', { id: 'photo-n' }, 'Photos'), look = () => api(`photos?t=${t}&id=${id}`).then(a => { const w = where(), now = !n.isConnected && w.t === t && w.id === id && $('#photo-n') || n; now.textContent = a.length ? `Photos (${a.length})` : 'Photos' }).catch(() => { }); look()
+  return h('button', { cls: 'btn', onclick: () => photos(t, id, title, look) }, svg('photo'), n)
+}
+async function photos(t, id, title, changed) {
+  let all = [], at = -1, busy = false; const body = h('div', { cls: 'photos' }), b = $('#box')
+  const load = async () => { all = await api(`photos?t=${t}&id=${id}`); changed() }, day = p => `${niceDate(p.at.slice(0, 10))}, ${p.at.slice(11, 16)}`
+  const add = run(async list => {
+    const files = [...list]; if (!files.length || busy) return; busy = true; const bad = [], began = Date.now(), text = h('p', {}), meter = h('progress', { max: files.length, value: 0, 'aria-label': 'Adding photos' }); body.replaceChildren(text, meter); let problem = ''
+    try { for (const [i, f] of files.entries()) {
+      const left = i ? Math.ceil((Date.now() - began) / i * (files.length - i) / 1000) : 0; text.textContent = `Adding photo ${i + 1} of ${files.length}` + (left > 1 ? `, about ${left} s left` : ''); meter.value = i
+      let pic; try { pic = await createImageBitmap(f, { imageOrientation: 'from-image' }) } catch { bad.push(f.name); continue }
+      try { await api('photo-add', { t, id, src: smaller(pic, 2000, .85), small: smaller(pic, 360, .75) }) } catch (e) { problem = e.message; break } finally { pic.close() }
+    } } finally { busy = false }
+    await load(); if (b.open && body.isConnected) grid(); const n = files.length - bad.length; toast(problem || (bad.length ? `Not a photo this browser can open: ${bad.join(', ')}` : n > 1 ? `${n} photos added` : 'Photo added'))
+  })
+  const choose = more => { const f = h('input', { type: 'file', accept: 'image/*', ...more, onchange: () => add(f.files) }); b.input = f; f.click() }          // kept, or a browser may throw it away while the choice is open
+  const grid = () => {
+    at = -1; body.replaceChildren(all.length ? h('div', { cls: 'thumbs' }, all.map((p, i) => h('button', { 'aria-label': `Photo ${i + 1}, ${day(p)}`, onclick: () => show(i) }, h('img', { src: p.small, alt: '' })))) : h('div', { cls: 'empty small' }, 'No photos yet'))
+    box(`Photos of ${title}`, body, [], 'wide'); b.querySelector('.row').prepend(matchMedia('(pointer: coarse)').matches ? h('button', { cls: 'btn', onclick: () => busy || choose({ capture: 'environment' }) }, svg('photo'), 'Take photo') : '', h('button', { cls: 'btn main', onclick: () => busy || choose({ multiple: true }) }, svg('plus'), 'Add photos'))
+  }
+  const show = run(async i => {
+    at = (i + all.length) % all.length; const p = all[at], img = h('img', { src: p.small, alt: `Photo ${at + 1} of ${title}` }), frame = h('button', { cls: 'full', 'aria-label': 'Larger or smaller', onclick: () => frame.classList.toggle('big') }, img); body.replaceChildren(frame, h('p', {}, `${at + 1} of ${all.length} · ${day(p)}`))
+    b.querySelector('.row').replaceChildren(twice('Delete', async () => { await api('photo-remove', { id: p.id }); await load(); grid(); toast('Photo deleted', async () => { await api('photo-remove', { id: p.id, back: true }); await load(); if (b.open && body.isConnected && !busy) grid() }) }),
+      all.length > 1 && h('button', { cls: 'icon', 'aria-label': 'Photo before', onclick: () => show(at - 1) }, svg('back')) || '', all.length > 1 && h('button', { cls: 'icon turn', 'aria-label': 'Next photo', onclick: () => show(at + 1) }, svg('back')) || '', h('button', { cls: 'btn', onclick: grid }, 'All photos'))
+    const { src } = await api('photo?id=' + p.id); img.src = src
+  })
+  body.addEventListener('dragover', e => e.preventDefault()); body.addEventListener('drop', e => { e.preventDefault(); add(e.dataTransfer.files) })
+  b.onkeydown = e => { if (!body.isConnected || at < 0 || all.length < 2) return; if (e.key === 'ArrowLeft') show(at - 1); else if (e.key === 'ArrowRight') show(at + 1) }
+  await run(load)(); grid()
+}
+
 // ---- one record ----------------------------------------------------------------------------------------------------
 async function record(t, id) {
   const { row: r, kids, log } = await api(`record?t=${t}&id=${id}`), d = T(t), acts = usable(t, r), title = plain(t, r, d.title), extra = { assets: () => [h('a', { cls: 'btn', href: '#assign?asset=' + id }, 'Assign parts'), copy()], inventory: () => [h('a', { cls: 'btn', href: '#assign?part=' + id }, 'Assign'), h('a', { cls: 'btn', href: `#new/moves?part=${id}&type=Received` }, 'Receive'), copy()], service: () => [h('button', { cls: 'btn', onclick: () => plan('service', r) }, 'Plan')], pm: () => r.v.done ? [] : [h('button', { cls: 'btn', onclick: () => plan('pm', r) }, 'Plan')] }, copy = () => h('a', { cls: 'btn', href: `#new/${t}?copy=${id}` }, 'Copy')
   if (t === 'fsr' && me === r.v.engineer && r.v.status === 'Sent back' && !r.v.seen) api('act', { t, id, name: 'seen' }).then(() => bell()).catch(() => { })
   const start = (c, via) => { const g = { [via]: id }; if (c === 'fsr' && t === 'service') Object.assign(g, { asset: r.v.asset, engineer: r.v.engineer || '', problem: r.v.problem }); if (c === 'moves' && t === 'fsr') Object.assign(g, { type: 'Used', asset: r.v.asset, by: r.v.engineer || '', date: r.v.date }); if (c === 'moves' && t === 'inventory') g.type = 'Received'; if (['pm', 'service', 'fsr'].includes(c) && t === 'assets') g.engineer = r.v.engineer || ''; if (c === 'steps') g.order = r.v.steps + 1; return g }
   return [h('div', { cls: 'head' }, h('a', { cls: 'icon', href: '#t/' + t, 'aria-label': 'Back to ' + d.name, title: d.name }, svg('back')), h('h1', {}, title, h('small', {}, [d.one, line(t, r)].filter(Boolean).join(' · '))),
-    acts.map(a => actButton(t, r, a)), extra[t]?.(), h('a', { cls: acts.length ? 'btn' : 'btn main', href: `#edit/${t}/${id}` }, 'Edit'),
-    h('button', { cls: 'btn bad', onclick: run(async () => { const a = await api('delete', { t, ids: [id] }); await count(); go('t', t); setTimeout(() => toast(title + ' deleted', a.batch), 50) }) }, 'Delete')),
+    acts.map(a => actButton(t, r, a)), extra[t]?.(), d.photos && photoButton(t, id, title), h('a', { cls: acts.length ? 'btn' : 'btn main', href: `#edit/${t}/${id}` }, 'Edit'),
+    twice('Delete', async () => { const a = await api('delete', { t, ids: [id] }); await count(); go('t', t); setTimeout(() => toast(title + ' deleted', a.batch), 50) })),
   t === 'fsr' && r.v.status === 'Sent back' && returned(r), h('dl', { cls: 'grid', css: { ...stripe(t, r), 'margin-top': '0' } }, d.fields.filter(x => x.type !== 'long' || r.v[x.key]).map(x => { const v = cell(t, r, x.key); return h('div', { cls: x.type === 'long' ? 'long' : '' }, h('dt', {}, x.label), h('dd', { cls: v === '' ? 'off' : '' }, v === '' ? '-' : x.type === 'ref' ? h('a', { href: `#r/${x.table}/${r.v[x.key]}` }, v) : v)) })),
   kids.map(k => h('section', { cls: 'kid' }, h('h2', {}, `${k.name} (${k.rows.length})`, h('button', { cls: 'icon', 'aria-label': 'Add to ' + k.name, title: 'Add', onclick: () => k.t === 'moves' && (t === 'assets' || t === 'service') ? go('assign', null, null, t === 'assets' ? { asset: id } : { ticket: id, asset: r.v.asset, to: r.v.engineer || '' }) : go('new', k.t, null, start(k.t, k.via)) }, svg('plus'))), k.rows.length ? grid(k.t, [...k.rows].sort((a, b) => k.t === 'steps' ? compare(a.v.order, b.v.order) : k.t === 'kitparts' ? 0 : b.id - a.id), { cols: T(k.t).cols.filter(c => c !== k.via && !(t === 'assets' && ['assetname', 'customer', 'kind'].includes(c)) && !(t === 'inventory' && ['part', 'partname'].includes(c)) && !(t === 'plans' && c === 'engineer')) }) : '')),
   log.length ? h('details', { cls: 'log' }, h('summary', {}, 'History'), log.map(l => h('div', {}, h('b', {}, l.what), ' ', l.at.slice(0, 16), l.changes.map(([k, a, b]) => h('span', {}, ` · ${k}: ${a ?? 'empty'} → ${b ?? 'empty'}`))))) : '']

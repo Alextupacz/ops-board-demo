@@ -41,12 +41,13 @@ self.Engine = (() => {
 
   // ---- changing records --------------------------------------------------------------------------------------------
   const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch { } }                       // private mode or full: it works until the page is closed
+  const left = at => 7 + days(at.slice(0, 10))                             // days in the recycle bin
   const newId = (t, taken = []) => Math.max(S.top[t] || 0, ...ids(t), ...taken, 0) + 1, same = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => (a[k] ?? null) === (b[k] ?? null))
   function apply(what, changes) {
     const old = changes.map(([t, i]) => [t, i, S.d[t][i]])
     for (const [t, i, v] of changes) if (v === null) delete S.d[t][i]; else S.d[t][i] = { rev: (S.d[t][i]?.rev || 0) + 1, v }
     try { check(changes, old) } catch (e) { for (const [t, i, o] of old.reverse()) if (o) S.d[t][i] = o; else delete S.d[t][i]; throw e }
-    const batch = ++S.batch, at = now(); changes.forEach(([t, i, v], k) => { S.top[t] = Math.max(S.top[t] || 0, i); S.log.push({ batch, at, what, t, id: i, old: old[k][2]?.v ?? null, new: v }) }); S.log = S.log.slice(-600); keep(); return batch
+    const batch = ++S.batch, at = now(); changes.forEach(([t, i, v], k) => { S.top[t] = Math.max(S.top[t] || 0, i); S.log.push({ batch, at, what, t, id: i, old: old[k][2]?.v ?? null, new: v }) }); S.log = S.log.filter((l, k, a) => k >= a.length - 600 || l.what === 'Deleted' && left(l.at) > 0); keep(); return batch
   }
   function check(changes, old) {
     const w = View()
@@ -80,9 +81,17 @@ self.Engine = (() => {
     if (before && same(v, before.v)) return { id: i, batch: null }; return { id: i, batch: apply(before ? 'Changed' : 'Added', [[t, i, v]]) }
   }
   function remove({ t, ids: which }) { const w = View(), out = []; for (const i of which) { if (!has(t, i)) wrong('This record was already deleted.'); for (const c of TABLES[t].owns || []) out.push(...w.kids(c, TABLES[c].fields.find(x => x.type === 'ref' && x.table === t).key, i).map(k => [c, k, null])); out.push([t, i, null]) } return { batch: apply('Deleted', out) } }
-  function undo({ batch }) {
+  function bin() {
+    S.log = S.log.filter(l => left(l.at) > 0 || has(l.t, l.id)); keep(); const last = new Map(), seen = new Set(), out = []
+    for (const l of S.log) if (l.what === 'Deleted' && l.old) last.set(l.batch, { l, more: last.has(l.batch) ? last.get(l.batch).more + 1 : 0 })
+    for (const [batch, { l, more }] of [...last].sort((a, b) => b[0] - a[0])) { const key = l.t + '/' + l.id, d = TABLES[l.t]; if (has(l.t, l.id) || seen.has(key)) continue; seen.add(key); out.push({ batch, t: l.t, name: String(l.old[d.title] || `${d.one} ${l.id}`), line: d.line.filter(k => l.old[k] && FIELDS[l.t][k].type !== 'ref').map(k => l.old[k]).join(' · '), more, at: l.at, left: left(l.at) }) }
+    return out
+  }
+  function undo({ batch }, what = 'Undone') {
     const rows = S.log.filter(l => l.batch === batch).reverse(); if (!rows.length) wrong('There is nothing to undo.'); for (const r of rows) { const v = S.d[r.t][r.id]?.v ?? null; if (v === null || r.new === null ? v !== r.new : !same(v, r.new)) wrong("This can't be undone any more: it was changed again since.") }
-    return { batch: apply('Undone', rows.map(r => [r.t, r.id, r.old])) }
+    const here = new Set(rows.filter(r => r.old).map(r => r.t + '/' + r.id))
+    for (const { t, id, old: v } of rows) if (v) { const k = TABLES[t].title; if (single(t) && ids(t).some(j => j !== id && low(S.d[t][j].v[k]) === low(v[k]))) wrong(`${FIELDS[t][k].label} ${v[k]} is already used.`); for (const [k, x] of Object.entries(FIELDS[t])) if (x.type === 'ref' && v[k] && !has(x.table, v[k]) && !here.has(x.table + '/' + v[k])) wrong(`The ${TABLES[x.table].one.toLowerCase()} it belongs to was deleted too. Restore that first.`) }
+    return { batch: apply(what, rows.map(r => [r.t, r.id, r.old])) }
   }
   function assign(d) {
     const lines = d.lines || [], w = View(), left = {}, autos = {}, out = []; let to = d.to || null; if (!lines.length) wrong('Choose at least one part.'); if (!to && has('assets', d.asset)) to = S.d.assets[d.asset].v.engineer ?? null
@@ -143,13 +152,35 @@ self.Engine = (() => {
     return { new: fresh, changed, same: equal, bad: bad.slice(0, 20), bads: bad.length, unknown: all[0].filter((h, j) => !head[j] && h.trim()), batch: go && out.length ? apply('Imported', out) : null }
   }
 
+  // ---- photos: in IndexedDB, localStorage is too small for them. They belong to one filling of the demo (S.set) -------------
+  let opened, loose = []                                                // loose = without IndexedDB they stay until the page is closed
+  const base = () => opened ||= new Promise((yes, no) => { const r = indexedDB.open('ops-board-photos', 1); r.onupgradeneeded = () => { r.result.createObjectStore('small', { keyPath: 'id', autoIncrement: true }).createIndex('of', 'of'); r.result.createObjectStore('full') }; r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); r.onblocked = () => no(Error('blocked')) }).catch(() => null)
+  async function photoStore(what, a) {
+    const db = self.indexedDB ? await base() : null
+    if (!db) { if (what === 'clear') loose = []; else if (what === 'add') { a.id = loose.push(a); return a.id } else if (what === 'list') return loose.filter(p => p.of === a); else if (what === 'all') return loose; else if (what === 'drop') return; else if (what === 'full') return loose[a - 1]?.src; else if (loose[a.id - 1]) loose[a.id - 1].gone = a.gone; return }
+    return new Promise((yes, no) => {
+      const x = db.transaction(['small', 'full'], ['list', 'full', 'all'].includes(what) ? 'readonly' : 'readwrite'), small = x.objectStore('small'), full = x.objectStore('full'); let r
+      if (what === 'clear') { small.clear(); full.clear() } else if (what === 'add') { const { src, ...rest } = a; r = small.add(rest); r.onsuccess = () => full.add(src, r.result) } else if (what === 'list') r = small.index('of').getAll(a); else if (what === 'full') r = full.get(a); else if (what === 'all') r = small.getAll(); else if (what === 'drop') { small.delete(a); full.delete(a) } else { const g = small.get(a.id); g.onsuccess = () => g.result && small.put({ ...g.result, gone: a.gone }) }
+      x.oncomplete = () => yes(r?.result); x.onerror = x.onabort = () => no(Error(x.error?.name === 'QuotaExceededError' ? 'There is no room for more photos in this browser.' : 'The photo could not be saved or read.'))
+    })
+  }
+  async function photos(p, q, b) {
+    const of = (t, id) => `${S.set}/${t}/${id}`
+    if (p === 'photos') return (await photoStore('list', of(q.t, q.id))).filter(a => !a.gone).map(({ id, at, small }) => ({ id, at, small }))
+    if (p === 'photo') { const src = await photoStore('full', +q.id); if (!src) wrong('This photo is not there any more.'); return { src } }
+    if (p === 'photo-remove') { await photoStore('mark', { id: b.id, gone: b.back ? '' : today() }); return {} }
+    if (p === 'photo-bin') { const out = []; for (const a of await photoStore('all')) { const [set, t, id] = a.of.split('/'); if (set !== S.set || !a.gone) continue; if (left(a.gone) < 1) await photoStore('drop', a.id); else if (has(t, id)) out.push({ id: a.id, t, name: View().label(t, +id), at: a.gone, small: a.small, left: left(a.gone) }) } return out.sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id) }
+    if (!TABLES[b.t]?.photos) wrong('Photos do not belong here.'); if (!has(b.t, b.id)) wrong('This record was deleted in the meantime.'); if (![b.src, b.small].every(a => /^data:image\/jpeg;base64,\/9j\//.test(a))) wrong('This is not a photo.')
+    return { id: await photoStore('add', { of: of(b.t, b.id), at: now(), small: b.small, src: b.src, gone: '' }) }
+  }
+
   // ---- starting ----------------------------------------------------------------------------------------------------
   function fill({ demo }) {
-    const by = apart(today(), OPS.base); S = { made: OPS.made, d: {}, top: {}, log: [], batch: 0, reports: [], demo }
-    for (const t in TABLES) { S.d[t] = {}; if (demo) for (const [i, v] of OPS.demo[t]) { const r = { ...v }; for (const x of TABLES[t].fields) if (x.type === 'date' && r[x.key]) { r[x.key] = shift(r[x.key], by); if (x.key === 'visit') { const wd = new Date(ms(r.visit)).getUTCDay(); if (wd === 6 || !wd) r.visit = shift(r.visit, wd ? 2 : 1) } } S.d[t][i] = { rev: 1, v: r } } } keep(); return {}
+    const by = apart(today(), OPS.base); S = { made: OPS.made, set: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), d: {}, top: {}, log: [], batch: 0, reports: [], demo }
+    for (const t in TABLES) { S.d[t] = {}; if (demo) for (const [i, v] of OPS.demo[t]) { const r = { ...v }; for (const x of TABLES[t].fields) if (x.type === 'date' && r[x.key]) { r[x.key] = shift(r[x.key], by); if (x.key === 'visit') { const wd = new Date(ms(r.visit)).getUTCDay(); if (wd === 6 || !wd) r.visit = shift(r.visit, wd ? 2 : 1) } } S.d[t][i] = { rev: 1, v: r } } } keep(); photoStore('clear').catch(() => { }); return {}
   }
   function load() { let s = null; try { s = JSON.parse(localStorage.getItem(KEY)) } catch { } if (s?.made === OPS.made) S = s; else if (!S) fill({ demo: true }) }
-  const GET = { ping: () => ({}), meta: () => ({ version: OPS.version, tables: copy(TABLES), kinds: OPS.kinds, tones: OPS.tones, reports: S.reports, demo: S.demo, web: true }), counts: () => Object.fromEntries(Object.keys(TABLES).map(t => [t, ids(t).length])), home, rows: ({ t }) => { const w = View(); return ids(t).map(i => w.row(t, i)) }, record, suggest, find, names: ({ t }) => { const w = View(); return ids(t).map(i => [i, w.label(t, i), TABLES[t].line.map(k => w.val(t, i, k)).filter(Boolean).map(String).join(' · ')]) } }
-  const POST = { save, delete: remove, undo, act, assign, part: quickPart, report, 'report-delete': ({ id }) => { S.reports = S.reports.filter(r => r.id !== id); keep(); return {} }, import: bring, 'start-over': fill }
-  return { ask(path, body) { load(); const [p, q] = path.split('?'); return copy(body ? POST[p](body) : GET[p](Object.fromEntries(new URLSearchParams(q || '')))) }, setToday(f) { today = f }, state: () => S }
+  const GET = { ping: () => ({}), bin, meta: () => ({ version: OPS.version, tables: copy(TABLES), kinds: OPS.kinds, tones: OPS.tones, reports: S.reports, demo: S.demo, web: true }), counts: () => Object.fromEntries(Object.keys(TABLES).map(t => [t, ids(t).length])), home, rows: ({ t }) => { const w = View(); return ids(t).map(i => w.row(t, i)) }, record, suggest, find, names: ({ t }) => { const w = View(); return ids(t).map(i => [i, w.label(t, i), TABLES[t].line.map(k => w.val(t, i, k)).filter(Boolean).map(String).join(' · ')]) } }
+  const POST = { save, delete: remove, undo: b => undo(b), restore: b => undo(b, 'Restored'), act, assign, part: quickPart, report, 'report-delete': ({ id }) => { S.reports = S.reports.filter(r => r.id !== id); keep(); return {} }, import: bring, 'start-over': fill }
+  return { ask(path, body) { load(); const [p, q] = path.split('?'); if (p.startsWith('photo')) return photos(p, Object.fromEntries(new URLSearchParams(q || '')), body); return copy(body ? POST[p](body) : GET[p](Object.fromEntries(new URLSearchParams(q || '')))) }, setToday(f) { today = f }, state: () => S }
 })()
