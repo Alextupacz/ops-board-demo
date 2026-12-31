@@ -181,10 +181,26 @@ self.Engine = (() => {
     const of = (t, id) => `${S.set}/${t}/${id}`
     if (p === 'photos') return (await photoStore('list', of(q.t, q.id))).filter(a => !a.gone).map(({ id, at, small }) => ({ id, at, small }))
     if (p === 'photo') { const src = await photoStore('full', +q.id); if (!src) wrong('This photo is not there any more.'); return { src } }
+    if (p === 'photo-list') return (await photoStore('all')).filter(a => !a.gone && a.of.startsWith(S.set + '/')).map(a => { const [, t, rec] = a.of.split('/'); return { id: a.id, t, rec: +rec, at: a.at, small: a.small } }).filter(a => has(a.t, a.rec)).sort((a, b) => a.id - b.id)
     if (p === 'photo-remove') { await photoStore('mark', { id: b.id, gone: b.back ? '' : today() }); return {} }
     if (p === 'photo-bin') { const out = []; for (const a of await photoStore('all')) { const [set, t, id] = a.of.split('/'); if (set !== S.set || !a.gone) continue; if (left(a.gone) < 1) await photoStore('drop', a.id); else if (has(t, id)) out.push({ id: a.id, t, name: View().label(t, +id), at: a.gone, small: a.small, left: left(a.gone) }) } return out.sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id) }
     if (!TABLES[b.t]?.photos) wrong('Photos do not belong here.'); if (!has(b.t, b.id)) wrong('This record was deleted in the meantime.'); if (![b.src, b.small].every(a => /^data:image\/jpeg;base64,\/9j\//.test(a))) wrong('This is not a photo.')
-    return { id: await photoStore('add', { of: of(b.t, b.id), at: now(), small: b.small, src: b.src, gone: '' }) }
+    return { id: await photoStore('add', { of: of(b.t, b.id), at: b.at && !isNaN(Date.parse(b.at.replace(' ', 'T'))) ? b.at : now(), small: b.small, src: b.src, gone: '' }) }
+  }
+
+  // ---- everything in one file, without the photos (store.py makes and reads the same) ----------------------------------------
+  function exportAll() { bin(); return { app: 'ops-board', format: 1, at: now(), demo: !!S.demo, records: Object.fromEntries(Object.keys(TABLES).map(t => [t, ids(t).map(i => [i, S.d[t][i].v])])), reports: S.reports.map(({ id, ...r }) => r), log: S.log.map(l => [l.batch, l.at, l.what, l.t, l.id, l.old, l.new]) } }
+  function bringAll(b) {
+    if (b?.app !== 'ops-board' || !b.records || typeof b.records !== 'object') wrong('This is not an Ops Board backup.'); if (b.format !== 1) wrong('This backup comes from a newer Ops Board.')
+    const before = S, d = {}; for (const t in TABLES) { d[t] = {}; for (const [i, v] of b.records[t] || []) { if (!Number.isInteger(i) || i < 1) wrong('This backup is damaged.'); d[t][i] = { rev: 1, v: Object.fromEntries(Object.keys(FIELDS[t]).filter(k => !COMPUTED.includes(FIELDS[t][k].type) && k in v).map(k => [k, v[k]])) } } }
+    S = { made: OPS.made, set: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), d, top: {}, log: [], batch: 0, reports: [], demo: !!b.demo }
+    try {
+      for (const t in TABLES) for (const i of ids(t)) try { const v = clean(t, d[t][i].v, d[t][i].v); if (!same(v, d[t][i].v)) d[t][i].v = v } catch (e) { wrong(`This backup can't be used. ${TABLES[t].one} ${d[t][i].v[TABLES[t].title] || i}: ${e.message}`) }
+      const w = View(), out = ids('inventory').find(i => w.val('inventory', i, 'stock') < 0); if (out) wrong(`This backup can't be used: less than nothing of ${w.label('inventory', out)} in stock.`)
+      for (const [batch, at, what, t, id, old, fresh] of b.log || []) if (t in TABLES && Number.isInteger(id) && Number.isInteger(batch)) { S.log.push({ batch, at: String(at), what: String(what), t, id, old: old ?? null, new: fresh ?? null }); S.batch = Math.max(S.batch, batch); S.top[t] = Math.max(S.top[t] || 0, id) }
+      for (const r of b.reports || []) if (r.t in TABLES) report(r)
+    } catch (e) { S = before; throw e }
+    keep(); photoStore('clear').catch(() => { }); return {}
   }
 
   // ---- starting ----------------------------------------------------------------------------------------------------
@@ -193,7 +209,7 @@ self.Engine = (() => {
     for (const t in TABLES) { S.d[t] = {}; if (demo) for (const [i, v] of OPS.demo[t]) { const r = { ...v }; for (const x of TABLES[t].fields) if (x.type === 'date' && r[x.key]) { r[x.key] = shift(r[x.key], by); if (x.key === 'visit') { const wd = new Date(ms(r.visit)).getUTCDay(); if (wd === 6 || !wd) r.visit = shift(r.visit, wd ? 2 : 1) } } S.d[t][i] = { rev: 1, v: r } } } keep(); photoStore('clear').catch(() => { }); return {}
   }
   function load() { let s = null; try { s = JSON.parse(localStorage.getItem(KEY)) } catch { } if (s?.made === OPS.made) S = s; else if (!S) fill({ demo: true }) }
-  const GET = { ping: () => ({}), bin, meta: () => ({ version: OPS.version, tables: copy(TABLES), kinds: OPS.kinds, tones: OPS.tones, reports: S.reports, demo: S.demo, web: true }), counts: () => { const n = ids('assets').filter(i => isOff('assets', i)).length; return { ...Object.fromEntries(Object.keys(TABLES).map(t => [t, ids(t).length])), assets: ids('assets').length - n, inactive: n } }, home, rows: ({ t }) => { const w = View(); return ids(t).map(i => w.row(t, i)) }, record, suggest, find, names: ({ t }) => { const w = View(); return ids(t).map(i => [i, w.label(t, i), TABLES[t].line.map(k => w.val(t, i, k)).filter(Boolean).map(String).join(' · '), isOff(t, i)]) } }
-  const POST = { save, delete: remove, undo: b => undo(b), restore: b => undo(b, 'Restored'), act, assign, part: quickPart, report, 'report-delete': ({ id }) => { S.reports = S.reports.filter(r => r.id !== id); keep(); return {} }, import: bring, 'start-over': fill }
+  const GET = { ping: () => ({}), bin, export: exportAll, meta: () => ({ version: OPS.version, tables: copy(TABLES), kinds: OPS.kinds, tones: OPS.tones, reports: S.reports, demo: S.demo, web: true }), counts: () => { const n = ids('assets').filter(i => isOff('assets', i)).length; return { ...Object.fromEntries(Object.keys(TABLES).map(t => [t, ids(t).length])), assets: ids('assets').length - n, inactive: n } }, home, rows: ({ t }) => { const w = View(); return ids(t).map(i => w.row(t, i)) }, record, suggest, find, names: ({ t }) => { const w = View(); return ids(t).map(i => [i, w.label(t, i), TABLES[t].line.map(k => w.val(t, i, k)).filter(Boolean).map(String).join(' · '), isOff(t, i)]) } }
+  const POST = { save, delete: remove, undo: b => undo(b), restore: b => undo(b, 'Restored'), act, assign, part: quickPart, report, 'report-delete': ({ id }) => { S.reports = S.reports.filter(r => r.id !== id); keep(); return {} }, import: bring, 'import-all': bringAll, 'start-over': fill }
   return { ask(path, body) { load(); const [p, q] = path.split('?'); if (p.startsWith('photo')) return photos(p, Object.fromEntries(new URLSearchParams(q || '')), body); return copy(body ? POST[p](body) : GET[p](Object.fromEntries(new URLSearchParams(q || '')))) }, setToday(f) { today = f }, state: () => S }
 })()
