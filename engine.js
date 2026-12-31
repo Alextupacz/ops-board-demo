@@ -1,0 +1,142 @@
+'use strict'
+/* The website version of store.py + app.py: the same logic, but everything stays in the visitor's own browser. A change in store.py or in the formulas of schema.py
+   belongs here too; test_site.py does the same things in both and compares. OPS (data.js) = tables, texts and demo records, made by make_site.py. */
+self.Engine = (() => {
+  const TABLES = OPS.tables, FIELDS = {}, COMPUTED = ['lookup', 'total', 'calc'], KEY = 'ops-board-demo', nil = v => v === null || v === undefined || v === '', n = v => v || 0, copy = v => JSON.parse(JSON.stringify(v))
+  for (const t in TABLES) FIELDS[t] = Object.fromEntries(TABLES[t].fields.map(x => [x.key, x]))
+  let S, today = () => { const d = new Date(), p = a => String(a).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` }
+  const now = () => today() + ' ' + new Date().toTimeString().slice(0, 8), ms = d => Date.parse(d + 'T00:00:00Z'), apart = (a, b) => Math.round((ms(a) - ms(b)) / 864e5), shift = (d, by) => new Date(ms(d) + by * 864e5).toISOString().slice(0, 10), days = d => apart(d, today())
+  const later = (d, months) => { let [y, m, a] = d.split('-').map(Number); m = m - 1 + Math.trunc(months); y += Math.floor(m / 12); m = (m % 12 + 12) % 12; const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); return new Date(Date.UTC(y, m, Math.min(a, last))).toISOString().slice(0, 10) }
+  const wrong = text => { throw Error(text) }
+
+  // ---- formulas (schema.py, FUN) -----------------------------------------------------------------------------------
+  const FUN = {
+    hours: g => n(g('labor')) + n(g('travel')), stock: g => n(g('stock')) <= 0 ? 'Out' : g('stock') < n(g('least')) ? 'Low' : 'In stock', value: g => n(g('stock')) * n(g('price')),
+    due: g => g('done') ? 'Done' : !g('due') ? 'Scheduled' : days(g('due')) < 0 ? 'Overdue' : days(g('due')) <= 30 ? 'Due soon' : 'Scheduled', age: g => g('opened') ? Math.max(0, apart(g('closed') || today(), g('opened'))) : null,
+    kit: g => !g('parts') ? 'Empty' : g('short') ? 'Missing parts' : 'Ready', caldue: g => g('needs') !== 'Not needed' && g('last') ? later(g('last'), g('every') || 12) : null,
+    tool: g => g('needs') === 'Not needed' ? 'Not needed' : !g('due') ? 'No calibration' : days(g('due')) < 0 ? 'Overdue' : days(g('due')) <= 30 ? 'Due soon' : 'OK', doc: g => g('state') !== 'Released' ? g('state') : !g('review') || days(g('review')) > 30 ? 'Current' : days(g('review')) < 0 ? 'Review overdue' : 'Review soon',
+    plan: g => g('steps') && g('ready') === g('steps') ? 'Done' : g('target') && days(g('target')) < 0 ? 'Behind' : g('ready') ? 'Under way' : 'Not started', capa: g => g('status') === 'Closed' ? 'Closed' : g('due') && days(g('due')) < 0 ? 'Overdue' : 'On time', progress: g => g('steps') ? Math.floor(100 * g('ready') / g('steps') + .5) : 0,
+    change: g => g('type') === 'Used' ? -n(g('qty')) : n(g('qty')), cost: g => g('type') === 'Used' ? n(g('qty')) * n(g('each')) : g('type') === 'Returned' ? -n(g('qty')) * n(g('each')) : 0, plaincost: g => n(g('qty')) * n(g('each')), missing: g => Math.max(0, n(g('qty')) - n(g('stock')))
+  }
+  function hit(v, op, want) {
+    if (op === 'empty') return nil(v); if (op === 'filled') return !nil(v); v = v === undefined ? null : v; if (op === 'is') return v === want; if (op === 'not') return v !== want; if (op === 'in') return want.includes(v); if (op === 'has') return String(v ?? '').toLowerCase().includes(String(want).toLowerCase())
+    if (nil(v)) return false; if (op === 'more') return v > want; if (op === 'less') return v < want; if (op === 'within') return days(v) >= 0 && days(v) <= want; return true
+  }
+  const ids = t => Object.keys(S.d[t]).map(Number).sort((a, b) => a - b), has = (t, i) => !nil(i) && Object.hasOwn(S.d[t], i)
+
+  /** The values of all records at one moment, calculated ones too. */
+  function View() {
+    const known = new Map(), links = {}
+    const kids = (t, via, id) => { const m = links[t + '.' + via] ||= (() => { const m = new Map(); for (const i of ids(t)) { const p = S.d[t][i].v[via]; m.has(p) ? m.get(p).push(i) : m.set(p, [i]) } return m })(); return m.get(id) || [] }
+    const val = (t, id, key) => { const x = FIELDS[t][key]; if (!COMPUTED.includes(x.type)) return S.d[t][id].v[key] ?? null; const k = `${t}/${id}/${key}`; if (!known.has(k)) known.set(k, work(t, id, x)); return known.get(k) }
+    const work = (t, id, x) => {
+      if (x.type === 'calc') return FUN[x.fun](k => val(t, id, k)); if (x.type === 'lookup') { const to = FIELDS[t][x.via].table, r = val(t, id, x.via); return has(to, r) ? val(to, r, x.field) : null }
+      const c = x.table, w = x.where, all = kids(c, x.via, id).filter(i => !w || hit(val(c, i, w[0]), w[1], w[2])); if (x.how === 'count') return all.length
+      const v = all.map(i => val(c, i, x.field)).filter(a => a !== null); if (x.how === 'sum') return Math.round(v.reduce((a, b) => a + b, 0) * 100) / 100; return v.length ? v.reduce((a, b) => (x.how === 'min' ? b < a : b > a) ? b : a) : null
+    }
+    const label = (t, id) => has(t, id) ? String(val(t, id, TABLES[t].title) || `${TABLES[t].one} ${id}`) : null
+    const row = (t, id) => { const v = {}, l = {}; for (const k in FIELDS[t]) { v[k] = val(t, id, k); if (FIELDS[t][k].type === 'ref' && v[k]) l[k] = label(FIELDS[t][k].table, v[k]) } return { id, rev: S.d[t][id].rev, v, l } }
+    return { kids, val, label, row }
+  }
+
+  // ---- changing records --------------------------------------------------------------------------------------------
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch { } }                       // private mode or full: it works until the page is closed
+  const newId = (t, taken = []) => Math.max(S.top[t] || 0, ...ids(t), ...taken, 0) + 1, same = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => (a[k] ?? null) === (b[k] ?? null))
+  function apply(what, changes) {
+    const old = changes.map(([t, i]) => [t, i, S.d[t][i]])
+    for (const [t, i, v] of changes) if (v === null) delete S.d[t][i]; else S.d[t][i] = { rev: (S.d[t][i]?.rev || 0) + 1, v }
+    try { check(changes, old) } catch (e) { for (const [t, i, o] of old.reverse()) if (o) S.d[t][i] = o; else delete S.d[t][i]; throw e }
+    const batch = ++S.batch, at = now(); changes.forEach(([t, i, v], k) => { S.top[t] = Math.max(S.top[t] || 0, i); S.log.push({ batch, at, what, t, id: i, old: old[k][2]?.v ?? null, new: v }) }); S.log = S.log.slice(-600); keep(); return batch
+  }
+  function check(changes, old) {
+    const w = View()
+    changes.forEach(([to, i, v], n) => { if (v !== null) return; for (const t in TABLES) for (const k in FIELDS[t]) if (FIELDS[t][k].type === 'ref' && FIELDS[t][k].table === to) { const u = w.kids(t, k, i).length; if (u) wrong(`${old[n][2].v[TABLES[to].title] || TABLES[to].one} can't be deleted: ${u} in ${TABLES[t].name} still belong${u === 1 ? 's' : ''} to it.`) } })
+    const parts = new Set(changes.flatMap(([t, , v], n) => t === 'moves' ? [v?.part, old[n][2]?.v.part] : []).filter(p => has('inventory', p)))
+    for (const p of parts) if (w.val('inventory', p, 'stock') < 0) wrong(`Not enough ${w.label('inventory', p)} in stock: ${-w.val('inventory', p, 'stock')} missing.`)
+  }
+  function clean(t, given, before, autos = {}) {
+    const v = { ...before }
+    for (const [k, x] of Object.entries(FIELDS[t])) {
+      if (COMPUTED.includes(x.type)) continue; const name = x.label
+      if (k in given) {
+        let a = given[k]; if (typeof a === 'string') a = a.trim(); if (a === '' || a === undefined) a = null
+        if (a !== null) {
+          if (x.type === 'num' || x.type === 'money') { const s = String(a).replace(/[,$]/g, ''); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) wrong(`${name}: "${given[k]}" is not a number.`); a = Number(s); if (a < 0 && !(t === 'moves' && k === 'qty')) wrong(`${name} can't be below 0.`) }
+          else if (x.type === 'date') { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(a), p = s => s.padStart(2, '0'); a = m ? `${m[3]}-${p(m[1])}-${p(m[2])}` : String(a).slice(0, 10); if (!/^\d{4}-\d\d-\d\d$/.test(a) || isNaN(ms(a)) || shift(a, 0) !== a) wrong(`${name}: "${given[k]}" is not a date.`) }
+          else if (x.type === 'choice') { const o = x.options.find(o => o.toLowerCase() === String(a).toLowerCase()); if (!o) wrong(`${name}: "${given[k]}" is not one of: ${x.options.join(', ')}.`); a = o }
+          else if (x.type === 'ref') { if (!Number.isInteger(a) || !has(x.table, a)) wrong(`${name}: this record is not there any more.`) } else a = String(a).slice(0, 5000)
+        } v[k] = a
+      } else if (!before && 'default' in x) v[k] = x.default === 'today' ? today() : x.default
+      if (x.type === 'auto' && !v[k]) { autos[t] ??= Math.max(1000, ...ids(t).map(i => +(/(\d{1,9})$/.exec(String(S.d[t][i].v[k] || ''))?.[1] || 0))); v[k] = x.prefix + ++autos[t] }
+      if (x.need && nil(v[k])) wrong(`${name} is missing.`)
+    }
+    if (t === 'moves') { if (!v.qty) wrong("How many can't be 0."); if (v.qty < 0 && v.type !== 'Count correction') wrong('How many can only be below 0 for a count correction.') } return v
+  }
+  const low = s => String(s).toLowerCase(), single = t => FIELDS[t][TABLES[t].title].unique || FIELDS[t][TABLES[t].title].type === 'auto'
+  function save({ t, id, rev, v: given }) {
+    const before = id ? S.d[t][id] : null, k = TABLES[t].title; if (id && !before) wrong('This record was deleted in the meantime.'); if (before && rev !== before.rev) wrong('This record was changed somewhere else in the meantime. Open it again to see the newest version.')
+    const v = clean(t, given, before?.v); if (t === 'service' || t === 'capa') { if (v.status !== 'Closed') v.closed = null; else v.closed ||= today() }
+    const i = id || newId(t); if (single(t) && ids(t).some(j => j !== i && low(S.d[t][j].v[k]) === low(v[k]))) wrong(`${FIELDS[t][k].label} ${v[k]} is already used.`)
+    if (before && same(v, before.v)) return { id: i, batch: null }; return { id: i, batch: apply(before ? 'Changed' : 'Added', [[t, i, v]]) }
+  }
+  function remove({ t, ids: which }) { const w = View(), out = []; for (const i of which) { if (!has(t, i)) wrong('This record was already deleted.'); for (const c of TABLES[t].owns || []) out.push(...w.kids(c, TABLES[c].fields.find(x => x.type === 'ref' && x.table === t).key, i).map(k => [c, k, null])); out.push([t, i, null]) } return { batch: apply('Deleted', out) } }
+  function undo({ batch }) {
+    const rows = S.log.filter(l => l.batch === batch).reverse(); if (!rows.length) wrong('There is nothing to undo.'); for (const r of rows) { const v = S.d[r.t][r.id]?.v ?? null; if (v === null || r.new === null ? v !== r.new : !same(v, r.new)) wrong("This can't be undone any more: it was changed again since.") }
+    return { batch: apply('Undone', rows.map(r => [r.t, r.id, r.old])) }
+  }
+  function act({ name, t, id }) {
+    const r = S.d[t][id]; if (!r || name !== TABLES[t].act?.name) wrong('This record was deleted in the meantime.'); const v = r.v, w = View(), [k, op, want] = TABLES[t].act.when, day = today()
+    if (!hit(w.val(t, id, k), op, want)) wrong(name === 'kit_take' ? 'Not all parts of this kit are in stock.' : 'Someone was faster: this is already done.')
+    if (name === 'step_done') return { batch: apply('Done', [[t, id, { ...v, done: day }]]), said: 'Step done' }; if (name === 'close') return { batch: apply('Closed', [[t, id, { ...v, status: 'Closed', closed: day }]]), said: 'Closed' }
+    if (name === 'pm_done') {
+      const out = [[t, id, { ...v, done: day }]], a = S.d.assets[v.asset].v; let said = 'PM done'
+      if (a.every && a.status === 'Active' && !ids('pm').some(i => { const p = S.d.pm[i].v; return i !== id && p.asset === v.asset && p.type === v.type && !p.done })) { let next = later(v.due, a.every); if (next <= day) next = later(day, a.every); out.push(['pm', newId('pm'), clean('pm', { asset: v.asset, type: v.type, engineer: v.engineer, due: next })]); said = `PM done, the next one is due ${new Date(ms(next)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}` }
+      return { batch: apply('Done', out), said }
+    }
+    const autos = {}, out = []; for (const i of w.kids('kitparts', 'kit', id)) { const p = S.d.kitparts[i].v; out.push(['moves', newId('moves', out.map(o => o[1])), clean('moves', { part: p.part, qty: p.qty, type: 'Used', kit: id, by: v.keeper, notes: `Kit ${v.name}` }, null, autos)]) } return { batch: apply('Taken from stock', out), said: `${out.length} parts taken from stock` }
+  }
+
+  // ---- asking ------------------------------------------------------------------------------------------------------
+  function record({ t, id }) {
+    id = +id; if (!has(t, id)) wrong('This record is not there any more.'); const w = View(), show = (k, a) => a === null || a === undefined ? null : FIELDS[t][k].type === 'ref' ? w.label(FIELDS[t][k].table, a) || 'deleted' : a
+    return { row: w.row(t, id), kids: (TABLES[t].kids || []).map(([c, via, name]) => ({ t: c, via, name, rows: w.kids(c, via, id).map(i => w.row(c, i)) })), log: S.log.filter(l => l.t === t && l.id === id).reverse().slice(0, 30).map(l => ({ at: l.at, what: l.what, changes: l.old && l.new ? Object.keys(FIELDS[t]).filter(k => (l.old[k] ?? null) !== (l.new[k] ?? null)).map(k => [FIELDS[t][k].label, show(k, l.old[k]), show(k, l.new[k])]) : [] })) }
+  }
+  function suggest() { const out = {}; for (const t in FIELDS) for (const [k, x] of Object.entries(FIELDS[t])) if (x.suggest) for (const i of ids(t)) if (S.d[t][i].v[k]) (out[x.suggest === 'people' ? 'people' : `${t}.${k}`] ||= new Set()).add(S.d[t][i].v[k]); return Object.fromEntries(Object.entries(out).map(([k, s]) => [k, [...s].sort().slice(0, 500)])) }
+  function find({ q }) {
+    const words = low(q).split(/\s+/).filter(Boolean), out = [], w = View(); if (!words.length) return out
+    for (const [t, d] of Object.entries(TABLES)) if (d.side !== false) for (const i of ids(t)) { const r = w.row(t, i), text = low(Object.values({ ...r.v, ...r.l }).filter(v => v !== null).join(' ')); if (!words.every(a => text.includes(a))) continue; const name = w.label(t, i), l = low(name); out.push([l === low(q) ? 0 : l.startsWith(words[0]) ? 1 : l.includes(words[0]) ? 2 : 3, { t, id: i, name, line: d.line.filter(k => r.v[k]).map(k => r.l[k] || r.v[k]).join(' · '), kind: r.v.kind ?? null }]) }
+    return out.sort((a, b) => a[0] - b[0]).slice(0, 60).map(a => a[1])
+  }
+  function home() {
+    const w = View(), picked = (t, name) => ids(t).filter(i => TABLES[t].reports.find(r => r.name === name).where.every(([k, op, a]) => hit(w.val(t, i, k), op, a))), kinds = {}, rank = { 'System down': 0, High: 1, Normal: 2 }, by = (a, b) => a < b ? -1 : a > b ? 1 : 0
+    for (const i of ids('assets')) { const v = S.d.assets[i].v; if (v.status !== 'Inactive') kinds[v.kind] = (kinds[v.kind] || 0) + 1 } const pm = ids('pm').filter(i => !S.d.pm[i].v.done).sort((a, b) => by(S.d.pm[a].v.due, S.d.pm[b].v.due)).slice(0, 8), sv = i => S.d.service[i].v
+    return { tiles: OPS.home.map(([t, report, name, tone]) => ({ t, report, name, tone, count: picked(t, report).length })), kinds, pm: pm.map(i => w.row('pm', i)), service: picked('service', 'Open tickets').sort((a, b) => (rank[sv(a).priority] ?? 3) - (rank[sv(b).priority] ?? 3) || by(sv(a).opened, sv(b).opened)).slice(0, 8).map(i => w.row('service', i)) }
+  }
+  function report(r) {
+    const name = String(r.name || '').trim().slice(0, 60), keys = FIELDS[r.t]; if (!name) wrong('The report needs a name.'); S.reports = S.reports.filter(a => a.t !== r.t || a.name !== name); const id = Math.max(0, ...S.reports.map(a => a.id)) + 1
+    S.reports.push({ id, t: r.t, name, where: (r.where || []).filter(w => w[0] in keys), sort: r.sort in keys ? r.sort : null, down: !!r.down, group: r.group in keys ? r.group : null, cols: (r.cols || []).filter(c => c in keys) }); keep(); return { id }
+  }
+  function lines(text) { const out = [[]]; let cell = '', quoted = false, i = 0; text = text.replace(/^\ufeff/, ''); for (; i < text.length; i++) { const c = text[i]; if (quoted) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += c; i++ } else quoted = false } else if (c === '"' && !cell) quoted = true; else if (c === ',') { out.at(-1).push(cell); cell = '' } else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; out.at(-1).push(cell); cell = ''; out.push([]) } else cell += c } out.at(-1).push(cell); return out.filter(l => l.some(c => c.trim())) }
+  function bring({ t, csv, go }) {
+    const all = lines(csv); if (all.length < 2) wrong('The file has no lines with data.'); const names = {}, title = TABLES[t].title; for (const [k, x] of Object.entries(FIELDS[t])) { names[low(x.label)] = k; names[k] ??= k }
+    const head = all[0].map(h => names[low(h.trim())]); if (!head.some(k => k && !COMPUTED.includes(FIELDS[t][k].type))) wrong(`None of the columns are known. ${TABLES[t].name} has: ${TABLES[t].fields.filter(x => !COMPUTED.includes(x.type)).map(x => x.label).join(', ')}.`)
+    const w = View(), can = single(t), mine = new Map(can ? ids(t).map(i => [low(S.d[t][i].v[title]), i]) : []), by = {}, seen = new Set(), bad = [], out = [], autos = {}; for (const x of TABLES[t].fields) if (x.type === 'ref') by[x.key] = new Map(ids(x.table).map(i => [low(w.label(x.table, i)), i]))
+    let fresh = 0, changed = 0, equal = 0, last = newId(t) - 1
+    all.slice(1).forEach((l, no) => { try {
+      const g = {}; head.forEach((k, j) => { let c = (l[j] || '').trim(); if (/^'[=+\-@]/.test(c)) c = c.slice(1); if (!c || !k || COMPUTED.includes(FIELDS[t][k].type)) return; if (by[k]) { if (!by[k].has(low(c))) wrong(`${FIELDS[t][k].label}: ${c} is not known.`); c = by[k].get(low(c)) } g[k] = c })
+      const key = low(g[title] || ''); let i = can && key ? mine.get(key) : null; if (can && key) { if (seen.has(key)) wrong(`${g[title]} is in the file twice.`); seen.add(key) }
+      const before = i ? S.d[t][i].v : null, v = clean(t, g, before, autos); if (before && same(before, v)) { equal++; return } if (i) changed++; else { i = ++last; fresh++ } out.push([t, i, v])
+    } catch (e) { bad.push([no + 2, e.message]) } })
+    return { new: fresh, changed, same: equal, bad: bad.slice(0, 20), bads: bad.length, unknown: all[0].filter((h, j) => !head[j] && h.trim()), batch: go && out.length ? apply('Imported', out) : null }
+  }
+
+  // ---- starting ----------------------------------------------------------------------------------------------------
+  function fill({ demo }) {
+    const by = apart(today(), OPS.base); S = { made: OPS.made, d: {}, top: {}, log: [], batch: 0, reports: [], demo }
+    for (const t in TABLES) { S.d[t] = {}; if (demo) for (const [i, v] of OPS.demo[t]) { const r = { ...v }; for (const x of TABLES[t].fields) if (x.type === 'date' && r[x.key]) r[x.key] = shift(r[x.key], by); S.d[t][i] = { rev: 1, v: r } } } keep(); return {}
+  }
+  function load() { let s = null; try { s = JSON.parse(localStorage.getItem(KEY)) } catch { } if (s?.made === OPS.made) S = s; else if (!S) fill({ demo: true }) }
+  const GET = { ping: () => ({}), meta: () => ({ version: OPS.version, tables: copy(TABLES), kinds: OPS.kinds, tones: OPS.tones, reports: S.reports, demo: S.demo, web: true }), counts: () => Object.fromEntries(Object.keys(TABLES).map(t => [t, ids(t).length])), home, rows: ({ t }) => { const w = View(); return ids(t).map(i => w.row(t, i)) }, record, suggest, find, names: ({ t }) => { const w = View(); return ids(t).map(i => [i, w.label(t, i), TABLES[t].line.map(k => w.val(t, i, k)).filter(Boolean).map(String).join(' · ')]) } }
+  const POST = { save, delete: remove, undo, act, report, 'report-delete': ({ id }) => { S.reports = S.reports.filter(r => r.id !== id); keep(); return {} }, import: bring, 'start-over': fill }
+  return { ask(path, body) { load(); const [p, q] = path.split('?'); return copy(body ? POST[p](body) : GET[p](Object.fromEntries(new URLSearchParams(q || '')))) }, setToday(f) { today = f }, state: () => S }
+})()
