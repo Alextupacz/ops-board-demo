@@ -16,7 +16,7 @@ self.Engine = (() => {
     kit: g => !g('parts') ? 'Empty' : g('short') ? 'Missing parts' : 'Ready', caldue: g => g('needs') !== 'Not needed' && g('last') ? later(g('last'), g('every') || 12) : null,
     tool: g => g('needs') === 'Not needed' ? 'Not needed' : !g('due') ? 'No calibration' : days(g('due')) < 0 ? 'Overdue' : days(g('due')) <= 30 ? 'Due soon' : 'OK', doc: g => g('state') !== 'Released' ? g('state') : !g('review') || days(g('review')) > 30 ? 'Current' : days(g('review')) < 0 ? 'Review overdue' : 'Review soon',
     plan: g => g('steps') && g('ready') === g('steps') ? 'Done' : g('target') && days(g('target')) < 0 ? 'Behind' : g('ready') ? 'Under way' : 'Not started', capa: g => g('status') === 'Closed' ? 'Closed' : g('due') && days(g('due')) < 0 ? 'Overdue' : 'On time', progress: g => g('steps') ? Math.floor(100 * g('ready') / g('steps') + .5) : 0,
-    change: g => g('type') === 'Used' ? -n(g('qty')) : n(g('qty')), cost: g => g('type') === 'Used' ? n(g('qty')) * n(g('each')) : g('type') === 'Returned' ? -n(g('qty')) * n(g('each')) : 0, plaincost: g => n(g('qty')) * n(g('each')), missing: g => Math.max(0, n(g('qty')) - n(g('stock')))
+    change: g => g('type') === 'Assigned' ? (['Handed out', 'Installed'].includes(g('stage')) ? -n(g('qty')) : 0) : g('type') === 'Used' ? -n(g('qty')) : n(g('qty')), cost: g => ['Assigned', 'Used', 'Returned'].includes(g('type')) ? -g('change') * n(g('each')) || 0 : 0, plaincost: g => n(g('qty')) * n(g('each')), missing: g => Math.max(0, n(g('qty')) - n(g('stock')))
   }
   function hit(v, op, want) {
     if (op === 'empty') return nil(v); if (op === 'filled') return !nil(v); v = v === undefined ? null : v; if (op === 'is') return v === want; if (op === 'not') return v !== want; if (op === 'in') return want.includes(v); if (op === 'has') return String(v ?? '').toLowerCase().includes(String(want).toLowerCase())
@@ -67,10 +67,10 @@ self.Engine = (() => {
           else if (x.type === 'ref') { if (!Number.isInteger(a) || !has(x.table, a)) wrong(`${name}: this record is not there any more.`) } else a = String(a).slice(0, 5000)
         } v[k] = a
       } else if (!before && 'default' in x) v[k] = x.default === 'today' ? today() : x.default
-      if (x.type === 'auto' && !v[k]) { autos[t] ??= Math.max(1000, ...ids(t).map(i => +(/(\d{1,9})$/.exec(String(S.d[t][i].v[k] || ''))?.[1] || 0))); v[k] = x.prefix + ++autos[t] }
+      if (x.type === 'auto' && !v[k]) { if (!autos[t]) { autos[t] = [1000, x.prefix]; for (const i of ids(t)) { const m = /^(.*?)(\d{1,9})$/.exec(String(S.d[t][i].v[k] || '')); if (m && (x.follow || m[1] === x.prefix) && (+m[2] > autos[t][0] || +m[2] === autos[t][0] && m[1] > autos[t][1])) autos[t] = [+m[2], m[1]] } } v[k] = autos[t][1] + ++autos[t][0] }
       if (x.need && nil(v[k])) wrong(`${name} is missing.`)
     }
-    if (t === 'moves') { if (!v.qty) wrong("How many can't be 0."); if (v.qty < 0 && v.type !== 'Count correction') wrong('How many can only be below 0 for a count correction.') } return v
+    if (t === 'moves') { if (!v.qty) wrong("How many can't be 0."); if (v.qty < 0 && v.type !== 'Count correction') wrong('How many can only be below 0 for a count correction.'); if (v.type !== 'Assigned') v.stage = null; else { if (!v.to && !v.asset) wrong('Choose a person or a machine for this part.'); v.stage ||= 'Handed out' } } return v
   }
   const low = s => String(s).toLowerCase(), single = t => FIELDS[t][TABLES[t].title].unique || FIELDS[t][TABLES[t].title].type === 'auto'
   function save({ t, id, rev, v: given }) {
@@ -84,10 +84,23 @@ self.Engine = (() => {
     const rows = S.log.filter(l => l.batch === batch).reverse(); if (!rows.length) wrong('There is nothing to undo.'); for (const r of rows) { const v = S.d[r.t][r.id]?.v ?? null; if (v === null || r.new === null ? v !== r.new : !same(v, r.new)) wrong("This can't be undone any more: it was changed again since.") }
     return { batch: apply('Undone', rows.map(r => [r.t, r.id, r.old])) }
   }
-  function act({ name, t, id }) {
-    const r = S.d[t][id]; if (!r || name !== TABLES[t].act?.name) wrong('This record was deleted in the meantime.'); const v = r.v, w = View(), [k, op, want] = TABLES[t].act.when, day = today()
+  function assign(d) {
+    const lines = d.lines || [], w = View(), left = {}, autos = {}, out = []; let to = d.to || null; if (!lines.length) wrong('Choose at least one part.'); if (!to && has('assets', d.asset)) to = S.d.assets[d.asset].v.engineer ?? null
+    for (const l of lines) { const v = clean('moves', { type: 'Assigned', part: l.part ?? null, qty: l.qty ?? null, to, asset: d.asset ?? null, ticket: d.ticket ?? null, notes: d.notes ?? null }, null, autos), p = v.part; if (v.qty < 0) wrong("How many can't be below 0."); left[p] ??= w.val('inventory', p, 'stock'); if (left[p] >= v.qty) left[p] -= v.qty; else v.stage = 'Waiting for stock'; out.push(['moves', newId('moves', out.map(o => o[1])), v]) }
+    const waits = out.filter(o => o[2].stage !== 'Handed out').length; return { batch: apply('Assigned', out), said: `${out.length} part${out.length > 1 ? 's' : ''} assigned${to ? ' to ' + to : ''}${waits ? `, ${waits} not in stock yet` : ''}` }
+  }
+  function quickPart(d) {
+    const k = TABLES.inventory.title, v = clean('inventory', Object.fromEntries(Object.entries(d).filter(([k]) => k in FIELDS.inventory))), i = newId('inventory'), out = [['inventory', i, v]]; if (ids('inventory').some(j => low(S.d.inventory[j].v[k]) === low(v[k]))) wrong(`${FIELDS.inventory[k].label} ${v[k]} is already used.`); let m = null
+    S.d.inventory[i] = { rev: 0, v }; try { if (![null, undefined, '', 0, '0'].includes(d.qty)) m = clean('moves', { type: 'Received', part: i, qty: d.qty, notes: 'First stock' }) } finally { delete S.d.inventory[i] } if (m && m.qty < 0) wrong("How many can't be below 0."); if (m) out.push(['moves', newId('moves'), m]); return { id: i, no: v.no, batch: apply('Added', out) }
+  }
+  function act({ name, t, id, more }) {
+    const r = S.d[t][id], day = today(); if (r && name === 'seen' && t === 'fsr') return { batch: r.v.status === 'Sent back' && !r.v.seen ? apply('Opened by engineer', [[t, id, { ...r.v, seen: day }]]) : null }
+    const a = (TABLES[t].acts || []).find(a => a.name === name); if (!r || !a) wrong('This record was deleted in the meantime.'); const v = r.v, w = View(), [k, op, want] = a.when, put = (what, said, add) => ({ batch: apply(what, [[t, id, { ...v, ...add }]]), said })
     if (!hit(w.val(t, id, k), op, want)) wrong(name === 'kit_take' ? 'Not all parts of this kit are in stock.' : 'Someone was faster: this is already done.')
-    if (name === 'step_done') return { batch: apply('Done', [[t, id, { ...v, done: day }]]), said: 'Step done' }; if (name === 'close') return { batch: apply('Closed', [[t, id, { ...v, status: 'Closed', closed: day }]]), said: 'Closed' }
+    if (name === 'step_done') return put('Done', 'Step done', { done: day }); if (name === 'close') return put('Closed', 'Closed', { status: 'Closed', closed: day }); if (name === 'approve') return put('Approved', `${v.no} approved`, { status: 'Approved' })
+    if (name === 'send_back') { const why = String(more?.why || '').trim().slice(0, 2000); if (!why) wrong('Say what has to be changed.'); return put('Sent back', `${v.no} sent back to ${v.engineer}`, { status: 'Sent back', back: why, backon: day, seen: null }) }
+    if (name === 'send_in') { if (!v.work) wrong('Work performed is still empty.'); return put('Sent in', `${v.no} sent in`, { status: 'To review' }) } if (name === 'hand_out') return put('Handed out', 'Handed out', { stage: 'Handed out' })
+    if (name === 'installed') { if (!v.asset) wrong('Choose the machine first: Edit, Asset.'); return put('Installed', 'Installed', { stage: 'Installed' }) } if (name === 'put_back') return put('Back to stock', 'Back in stock', { stage: 'Returned' })
     if (name === 'pm_done') {
       const out = [[t, id, { ...v, done: day }]], a = S.d.assets[v.asset].v; let said = 'PM done'
       if (a.every && a.status === 'Active' && !ids('pm').some(i => { const p = S.d.pm[i].v; return i !== id && p.asset === v.asset && p.type === v.type && !p.done })) { let next = later(v.due, a.every); if (next <= day) next = later(day, a.every); out.push(['pm', newId('pm'), clean('pm', { asset: v.asset, type: v.type, engineer: v.engineer, due: next })]); said = `PM done, the next one is due ${new Date(ms(next)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}` }
@@ -101,16 +114,16 @@ self.Engine = (() => {
     id = +id; if (!has(t, id)) wrong('This record is not there any more.'); const w = View(), show = (k, a) => a === null || a === undefined ? null : FIELDS[t][k].type === 'ref' ? w.label(FIELDS[t][k].table, a) || 'deleted' : a
     return { row: w.row(t, id), kids: (TABLES[t].kids || []).map(([c, via, name]) => ({ t: c, via, name, rows: w.kids(c, via, id).map(i => w.row(c, i)) })), log: S.log.filter(l => l.t === t && l.id === id).reverse().slice(0, 30).map(l => ({ at: l.at, what: l.what, changes: l.old && l.new ? Object.keys(FIELDS[t]).filter(k => (l.old[k] ?? null) !== (l.new[k] ?? null)).map(k => [FIELDS[t][k].label, show(k, l.old[k]), show(k, l.new[k])]) : [] })) }
   }
-  function suggest() { const out = {}; for (const t in FIELDS) for (const [k, x] of Object.entries(FIELDS[t])) if (x.suggest) for (const i of ids(t)) if (S.d[t][i].v[k]) (out[x.suggest === 'people' ? 'people' : `${t}.${k}`] ||= new Set()).add(S.d[t][i].v[k]); return Object.fromEntries(Object.entries(out).map(([k, s]) => [k, [...s].sort().slice(0, 500)])) }
+  function suggest() { const out = { team: new Set(Object.keys(FIELDS).flatMap(t => ids(t).map(i => S.d[t][i].v.engineer).filter(Boolean))) }; for (const t in FIELDS) for (const [k, x] of Object.entries(FIELDS[t])) if (x.suggest) for (const i of ids(t)) if (S.d[t][i].v[k]) (out[x.suggest === 'people' ? 'people' : `${t}.${k}`] ||= new Set()).add(S.d[t][i].v[k]); return Object.fromEntries(Object.entries(out).map(([k, s]) => [k, [...s].sort().slice(0, 500)])) }
   function find({ q }) {
     const words = low(q).split(/\s+/).filter(Boolean), out = [], w = View(); if (!words.length) return out
     for (const [t, d] of Object.entries(TABLES)) if (d.side !== false) for (const i of ids(t)) { const r = w.row(t, i), text = low(Object.values({ ...r.v, ...r.l }).filter(v => v !== null).join(' ')); if (!words.every(a => text.includes(a))) continue; const name = w.label(t, i), l = low(name); out.push([l === low(q) ? 0 : l.startsWith(words[0]) ? 1 : l.includes(words[0]) ? 2 : 3, { t, id: i, name, line: d.line.filter(k => r.v[k]).map(k => r.l[k] || r.v[k]).join(' · '), kind: r.v.kind ?? null }]) }
     return out.sort((a, b) => a[0] - b[0]).slice(0, 60).map(a => a[1])
   }
   function home() {
-    const w = View(), picked = (t, name) => ids(t).filter(i => TABLES[t].reports.find(r => r.name === name).where.every(([k, op, a]) => hit(w.val(t, i, k), op, a))), kinds = {}, rank = { 'System down': 0, High: 1, Normal: 2 }, by = (a, b) => a < b ? -1 : a > b ? 1 : 0
-    for (const i of ids('assets')) { const v = S.d.assets[i].v; if (v.status !== 'Inactive') kinds[v.kind] = (kinds[v.kind] || 0) + 1 } const pm = ids('pm').filter(i => !S.d.pm[i].v.done).sort((a, b) => by(S.d.pm[a].v.due, S.d.pm[b].v.due)).slice(0, 8), sv = i => S.d.service[i].v
-    return { tiles: OPS.home.map(([t, report, name, tone]) => ({ t, report, name, tone, count: picked(t, report).length })), kinds, pm: pm.map(i => w.row('pm', i)), service: picked('service', 'Open tickets').sort((a, b) => (rank[sv(a).priority] ?? 3) - (rank[sv(b).priority] ?? 3) || by(sv(a).opened, sv(b).opened)).slice(0, 8).map(i => w.row('service', i)) }
+    const w = View(), picked = (t, name) => ids(t).filter(i => TABLES[t].reports.find(r => r.name === name).where.every(([k, op, a]) => hit(w.val(t, i, k), op, a))), kinds = {}
+    for (const i of ids('assets')) { const v = S.d.assets[i].v; if (v.status !== 'Inactive') kinds[v.kind] = (kinds[v.kind] || 0) + 1 }
+    return { tiles: OPS.home.map(([t, report, name, tone, daily]) => ({ t, report, name, tone, daily, count: picked(t, report).length })), kinds }
   }
   function report(r) {
     const name = String(r.name || '').trim().slice(0, 60), keys = FIELDS[r.t]; if (!name) wrong('The report needs a name.'); S.reports = S.reports.filter(a => a.t !== r.t || a.name !== name); const id = Math.max(0, ...S.reports.map(a => a.id)) + 1
@@ -133,10 +146,10 @@ self.Engine = (() => {
   // ---- starting ----------------------------------------------------------------------------------------------------
   function fill({ demo }) {
     const by = apart(today(), OPS.base); S = { made: OPS.made, d: {}, top: {}, log: [], batch: 0, reports: [], demo }
-    for (const t in TABLES) { S.d[t] = {}; if (demo) for (const [i, v] of OPS.demo[t]) { const r = { ...v }; for (const x of TABLES[t].fields) if (x.type === 'date' && r[x.key]) r[x.key] = shift(r[x.key], by); S.d[t][i] = { rev: 1, v: r } } } keep(); return {}
+    for (const t in TABLES) { S.d[t] = {}; if (demo) for (const [i, v] of OPS.demo[t]) { const r = { ...v }; for (const x of TABLES[t].fields) if (x.type === 'date' && r[x.key]) { r[x.key] = shift(r[x.key], by); if (x.key === 'visit') { const wd = new Date(ms(r.visit)).getUTCDay(); if (wd === 6 || !wd) r.visit = shift(r.visit, wd ? 2 : 1) } } S.d[t][i] = { rev: 1, v: r } } } keep(); return {}
   }
   function load() { let s = null; try { s = JSON.parse(localStorage.getItem(KEY)) } catch { } if (s?.made === OPS.made) S = s; else if (!S) fill({ demo: true }) }
   const GET = { ping: () => ({}), meta: () => ({ version: OPS.version, tables: copy(TABLES), kinds: OPS.kinds, tones: OPS.tones, reports: S.reports, demo: S.demo, web: true }), counts: () => Object.fromEntries(Object.keys(TABLES).map(t => [t, ids(t).length])), home, rows: ({ t }) => { const w = View(); return ids(t).map(i => w.row(t, i)) }, record, suggest, find, names: ({ t }) => { const w = View(); return ids(t).map(i => [i, w.label(t, i), TABLES[t].line.map(k => w.val(t, i, k)).filter(Boolean).map(String).join(' · ')]) } }
-  const POST = { save, delete: remove, undo, act, report, 'report-delete': ({ id }) => { S.reports = S.reports.filter(r => r.id !== id); keep(); return {} }, import: bring, 'start-over': fill }
+  const POST = { save, delete: remove, undo, act, assign, part: quickPart, report, 'report-delete': ({ id }) => { S.reports = S.reports.filter(r => r.id !== id); keep(); return {} }, import: bring, 'start-over': fill }
   return { ask(path, body) { load(); const [p, q] = path.split('?'); return copy(body ? POST[p](body) : GET[p](Object.fromEntries(new URLSearchParams(q || '')))) }, setToday(f) { today = f }, state: () => S }
 })()
